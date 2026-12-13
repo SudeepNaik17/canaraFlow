@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUpRight } from 'lucide-react';
 
 interface ScrollScrubHeroProps {
@@ -8,14 +8,36 @@ interface ScrollScrubHeroProps {
 export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
   const trackRef = useRef<HTMLElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const bgImgRef = useRef<HTMLImageElement | null>(null);
   const spaceOverlayRef = useRef<HTMLDivElement | null>(null);
   const campusOverlayRef = useRef<HTMLDivElement | null>(null);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
 
+  const [useMobileFallback, setUseMobileFallback] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isAndroidWebView = /Android/i.test(ua) && /wv|Version\/[\d.]+/i.test(ua);
+    const isSmallTouch = window.innerWidth < 768 && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+    return isAndroidWebView || isSmallTouch;
+  });
+
+  useEffect(() => {
+    const checkMode = () => {
+      const ua = navigator.userAgent || '';
+      const isAndroidWebView = /Android/i.test(ua) && /wv|Version\/[\d.]+/i.test(ua);
+      const isSmallTouch = window.innerWidth < 768 && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+      setUseMobileFallback(isAndroidWebView || isSmallTouch);
+    };
+    window.addEventListener('resize', checkMode);
+    return () => window.removeEventListener('resize', checkMode);
+  }, []);
+
   useEffect(() => {
     let rafId = 0;
+    let isRunning = false;
     let targetProgress = 0;
     let currentProgress = 0;
+    let pendingSeekTime: number | null = null;
 
     const computeScrollProgress = () => {
       const track = trackRef.current;
@@ -26,12 +48,30 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
       return scrolled / scrollableDistance;
     };
 
+    const seekVideoSafely = (video: HTMLVideoElement, nextTime: number) => {
+      if (video.readyState < 1 || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      if (Math.abs(video.currentTime - nextTime) <= 0.025) return;
+      if (video.seeking) {
+        pendingSeekTime = nextTime;
+        return;
+      }
+      pendingSeekTime = null;
+      video.currentTime = nextTime;
+    };
+
     const applyVisualState = (p: number) => {
-      const video = videoRef.current;
-      if (video && video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0) {
-        const nextTime = p * video.duration;
-        if (Math.abs(video.currentTime - nextTime) > 0.01) {
-          video.currentTime = nextTime;
+      if (useMobileFallback) {
+        // Silky 60 FPS GPU-accelerated zoom/descend effect for mobile & Android WebView
+        const img = bgImgRef.current;
+        if (img) {
+          const scale = 1.0 + p * 0.52;
+          const translateY = p * -4;
+          img.style.transform = `translate3d(0, ${translateY.toFixed(2)}%, 0) scale(${scale.toFixed(4)})`;
+        }
+      } else {
+        const video = videoRef.current;
+        if (video && video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0) {
+          seekVideoSafely(video, p * video.duration);
         }
       }
 
@@ -62,12 +102,35 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
 
     const tick = () => {
       targetProgress = computeScrollProgress();
-      currentProgress += (targetProgress - currentProgress) * 0.16;
-      if (Math.abs(targetProgress - currentProgress) < 0.0005) {
+      const diff = targetProgress - currentProgress;
+      currentProgress += diff * (useMobileFallback ? 0.22 : 0.16);
+      if (Math.abs(diff) < 0.0008) {
         currentProgress = targetProgress;
+        applyVisualState(currentProgress);
+        isRunning = false;
+        rafId = 0;
+        return;
       }
       applyVisualState(currentProgress);
       rafId = window.requestAnimationFrame(tick);
+    };
+
+    const kick = () => {
+      if (!isRunning) {
+        isRunning = true;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const onSeeked = () => {
+      const video = videoRef.current;
+      if (video && pendingSeekTime !== null) {
+        const t = pendingSeekTime;
+        pendingSeekTime = null;
+        if (Math.abs(video.currentTime - t) > 0.025) {
+          video.currentTime = t;
+        }
+      }
     };
 
     const onLoadedMetadata = () => {
@@ -76,13 +139,21 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
 
     const video = videoRef.current;
     video?.addEventListener('loadedmetadata', onLoadedMetadata);
-    rafId = window.requestAnimationFrame(tick);
+    video?.addEventListener('seeked', onSeeked);
+    window.addEventListener('scroll', kick, { passive: true });
+    window.addEventListener('resize', kick, { passive: true });
+
+    currentProgress = computeScrollProgress();
+    applyVisualState(currentProgress);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      if (rafId) window.cancelAnimationFrame(rafId);
       video?.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video?.removeEventListener('seeked', onSeeked);
+      window.removeEventListener('scroll', kick);
+      window.removeEventListener('resize', kick);
     };
-  }, []);
+  }, [useMobileFallback]);
 
   const scrollToAbout = () => {
     const el = document.getElementById('about');
@@ -90,17 +161,33 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
   };
 
   return (
-    <section id="home" ref={trackRef} className="relative h-[350vh] bg-[#07060E]">
+    <section
+      id="home"
+      ref={trackRef}
+      className={`relative ${useMobileFallback ? 'h-[240vh]' : 'h-[350vh]'} bg-[#07060E]`}
+    >
       <div className="sticky top-0 h-screen w-full overflow-hidden">
-        {/* Scroll-Scrubbed Background Video */}
-        <video
-          ref={videoRef}
-          src="/campus-zoom-smooth.mp4"
-          muted
-          playsInline
-          preload="auto"
-          className="w-full h-full object-cover will-change-transform"
-        />
+        {useMobileFallback ? (
+          <img
+            ref={bgImgRef}
+            src="/campus-bg.png"
+            alt="Canara Engineering College Campus"
+            loading="eager"
+            decoding="async"
+            className="w-full h-full object-cover will-change-transform origin-center"
+            style={{ transform: 'translate3d(0, 0%, 0) scale(1)' }}
+          />
+        ) : (
+          <video
+            ref={videoRef}
+            src="/campus-zoom-smooth.mp4"
+            poster="/campus-bg.png"
+            muted
+            playsInline
+            preload="auto"
+            className="w-full h-full object-cover will-change-transform"
+          />
+        )}
 
         {/* Deep Space & Contrast Scrim */}
         <div className="absolute inset-0 bg-gradient-to-b from-[#07060E]/65 via-[#07060E]/25 to-[#07060E]/85 pointer-events-none" />
@@ -145,7 +232,7 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
           style={{ opacity: 0, pointerEvents: 'none' }}
           className="absolute inset-x-0 bottom-12 sm:bottom-16 flex justify-center px-4 sm:px-6 will-change-transform"
         >
-          <div className="max-w-2xl w-full rounded-2xl bg-[#0B0A14]/30 backdrop-blur-xl border border-white/15 border-t-white/25 p-6 sm:p-7 text-center shadow-[0_16px_48px_rgba(0,0,0,0.35),0_0_50px_rgba(124,58,237,0.28)]">
+          <div className="max-w-2xl w-full rounded-2xl bg-[#0B0A14]/45 backdrop-blur-md sm:backdrop-blur-xl border border-white/15 border-t-white/25 p-6 sm:p-7 text-center shadow-[0_16px_48px_rgba(0,0,0,0.35),0_0_50px_rgba(124,58,237,0.28)]">
             <p className="text-[11px] uppercase tracking-[0.22em] text-[#A78BFA] font-semibold">
               Aerial Campus Arrival — 2026–27 Academic Term
             </p>
@@ -181,7 +268,7 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
           <div
             ref={progressBarRef}
             style={{ transform: 'scaleX(0)' }}
-            className="h-full w-full origin-left bg-gradient-to-r from-[#7C3AED] via-[#A78BFA] to-white will-change-transform"
+            className="h-full origin-left bg-gradient-to-r from-[#7C3AED] via-[#A78BFA] to-[#38BDF8]"
           />
         </div>
       </div>
