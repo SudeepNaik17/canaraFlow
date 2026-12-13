@@ -5,31 +5,41 @@ interface ScrollScrubHeroProps {
   onOpenLogin: () => void;
 }
 
+const VIDEO_SRC = '/campus-zoom-smooth.mp4';
+
 export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
   const trackRef = useRef<HTMLElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const bgImgRef = useRef<HTMLImageElement | null>(null);
   const spaceOverlayRef = useRef<HTMLDivElement | null>(null);
   const campusOverlayRef = useRef<HTMLDivElement | null>(null);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const [resolvedSrc, setResolvedSrc] = useState<string>(VIDEO_SRC);
 
-  const [useMobileFallback, setUseMobileFallback] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    const ua = navigator.userAgent || '';
-    const isAndroidWebView = /Android/i.test(ua) && /wv|Version\/[\d.]+/i.test(ua);
-    const isSmallTouch = window.innerWidth < 768 && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
-    return isAndroidWebView || isSmallTouch;
-  });
-
+  // Preload the compact 2.09 MB video into memory as a Blob URL
+  // so Android WebView and mobile browsers seek in RAM with zero network lag.
   useEffect(() => {
-    const checkMode = () => {
-      const ua = navigator.userAgent || '';
-      const isAndroidWebView = /Android/i.test(ua) && /wv|Version\/[\d.]+/i.test(ua);
-      const isSmallTouch = window.innerWidth < 768 && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
-      setUseMobileFallback(isAndroidWebView || isSmallTouch);
+    let active = true;
+    let objectUrl: string | null = null;
+    const controller = new AbortController();
+
+    fetch(VIDEO_SRC, { signal: controller.signal })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!active || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setResolvedSrc(objectUrl);
+      })
+      .catch(() => {
+        // Fallback to direct streaming src if blob preload is aborted/unavailable
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
-    window.addEventListener('resize', checkMode);
-    return () => window.removeEventListener('resize', checkMode);
   }, []);
 
   useEffect(() => {
@@ -38,6 +48,10 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
     let targetProgress = 0;
     let currentProgress = 0;
     let pendingSeekTime: number | null = null;
+
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const isMobileLike = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const seekThreshold = isMobileLike ? 0.03 : 0.015;
 
     const computeScrollProgress = () => {
       const track = trackRef.current;
@@ -50,7 +64,7 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
 
     const seekVideoSafely = (video: HTMLVideoElement, nextTime: number) => {
       if (video.readyState < 1 || !Number.isFinite(video.duration) || video.duration <= 0) return;
-      if (Math.abs(video.currentTime - nextTime) <= 0.025) return;
+      if (Math.abs(video.currentTime - nextTime) <= seekThreshold) return;
       if (video.seeking) {
         pendingSeekTime = nextTime;
         return;
@@ -60,19 +74,10 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
     };
 
     const applyVisualState = (p: number) => {
-      if (useMobileFallback) {
-        // Silky 60 FPS GPU-accelerated zoom/descend effect for mobile & Android WebView
-        const img = bgImgRef.current;
-        if (img) {
-          const scale = 1.0 + p * 0.52;
-          const translateY = p * -4;
-          img.style.transform = `translate3d(0, ${translateY.toFixed(2)}%, 0) scale(${scale.toFixed(4)})`;
-        }
-      } else {
-        const video = videoRef.current;
-        if (video && video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0) {
-          seekVideoSafely(video, p * video.duration);
-        }
+      const video = videoRef.current;
+      if (video && video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0) {
+        const safeTime = Math.max(0.001, Math.min(video.duration - 0.01, p * video.duration));
+        seekVideoSafely(video, safeTime);
       }
 
       // 0% - 30%: Space View (crisp), 30% - 60%: smooth fade out + upward translate
@@ -103,7 +108,7 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
     const tick = () => {
       targetProgress = computeScrollProgress();
       const diff = targetProgress - currentProgress;
-      currentProgress += diff * (useMobileFallback ? 0.22 : 0.16);
+      currentProgress += diff * (isMobileLike ? 0.2 : 0.16);
       if (Math.abs(diff) < 0.0008) {
         currentProgress = targetProgress;
         applyVisualState(currentProgress);
@@ -127,18 +132,29 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
       if (video && pendingSeekTime !== null) {
         const t = pendingSeekTime;
         pendingSeekTime = null;
-        if (Math.abs(video.currentTime - t) > 0.025) {
+        if (Math.abs(video.currentTime - t) > seekThreshold) {
           video.currentTime = t;
         }
       }
     };
 
-    const onLoadedMetadata = () => {
-      applyVisualState(computeScrollProgress());
+    const showInitialFrame = () => {
+      const video = videoRef.current;
+      if (!video) return;
+      const p = computeScrollProgress();
+      currentProgress = p;
+      const targetTime = Math.max(0.001, Math.min((video.duration || 1) - 0.01, p * (video.duration || 1)));
+      try {
+        video.currentTime = targetTime;
+      } catch {
+        // ignore if not yet seekable
+      }
+      applyVisualState(p);
     };
 
     const video = videoRef.current;
-    video?.addEventListener('loadedmetadata', onLoadedMetadata);
+    video?.addEventListener('loadedmetadata', showInitialFrame);
+    video?.addEventListener('loadeddata', showInitialFrame);
     video?.addEventListener('seeked', onSeeked);
     window.addEventListener('scroll', kick, { passive: true });
     window.addEventListener('resize', kick, { passive: true });
@@ -148,12 +164,13 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      video?.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video?.removeEventListener('loadedmetadata', showInitialFrame);
+      video?.removeEventListener('loadeddata', showInitialFrame);
       video?.removeEventListener('seeked', onSeeked);
       window.removeEventListener('scroll', kick);
       window.removeEventListener('resize', kick);
     };
-  }, [useMobileFallback]);
+  }, [resolvedSrc]);
 
   const scrollToAbout = () => {
     const el = document.getElementById('about');
@@ -161,33 +178,18 @@ export function ScrollScrubHero({ onOpenLogin }: ScrollScrubHeroProps) {
   };
 
   return (
-    <section
-      id="home"
-      ref={trackRef}
-      className={`relative ${useMobileFallback ? 'h-[240vh]' : 'h-[350vh]'} bg-[#07060E]`}
-    >
+    <section id="home" ref={trackRef} className="relative h-[300vh] sm:h-[350vh] bg-[#07060E]">
       <div className="sticky top-0 h-screen w-full overflow-hidden">
-        {useMobileFallback ? (
-          <img
-            ref={bgImgRef}
-            src="/campus-bg.png"
-            alt="Canara Engineering College Campus"
-            loading="eager"
-            decoding="async"
-            className="w-full h-full object-cover will-change-transform origin-center"
-            style={{ transform: 'translate3d(0, 0%, 0) scale(1)' }}
-          />
-        ) : (
-          <video
-            ref={videoRef}
-            src="/campus-zoom-smooth.mp4"
-            poster="/campus-bg.png"
-            muted
-            playsInline
-            preload="auto"
-            className="w-full h-full object-cover will-change-transform"
-          />
-        )}
+        {/* Earth-to-Campus Scroll-Scrubbed Video (preloaded in memory for smooth mobile & desktop seeking) */}
+        <video
+          ref={videoRef}
+          src={resolvedSrc}
+          muted
+          playsInline
+          webkit-playsinline="true"
+          preload="auto"
+          className="w-full h-full object-cover will-change-transform bg-[#07060E]"
+        />
 
         {/* Deep Space & Contrast Scrim */}
         <div className="absolute inset-0 bg-gradient-to-b from-[#07060E]/65 via-[#07060E]/25 to-[#07060E]/85 pointer-events-none" />
