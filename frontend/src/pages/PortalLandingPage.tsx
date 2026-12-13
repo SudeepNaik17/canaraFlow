@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   HelpCircle,
   Mail,
@@ -263,6 +263,12 @@ export function PortalLandingPage() {
 
             <div className="max-w-7xl mx-auto mt-12 pt-6 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-[11px] text-white/55">
               <span>© 2026–27 Canara Engineering College, Mangaluru</span>
+              <div className="flex flex-wrap items-center gap-4">
+                <Link to="/terms" className="hover:text-white transition-colors">Terms &amp; Conditions</Link>
+                <Link to="/privacy" className="hover:text-white transition-colors">Privacy Policy</Link>
+                <Link to="/refund-policy" className="hover:text-white transition-colors">Refund Policy</Link>
+                <Link to="/contact" className="hover:text-white transition-colors">Contact Us</Link>
+              </div>
               <span>Canara High School Association Institutional Portal</span>
             </div>
           </footer>
