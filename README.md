@@ -4,6 +4,11 @@
 
 **canaraFlow (CampusFlow)** unifies students, faculty mentors, Heads of Department (HODs), and administrators into a single role-scoped platform powered by a **LangGraph multi-agent system**, **Groq AI (`openai/gpt-oss-20b` + `whisper-large-v3-turbo`)**, **Supabase PostgreSQL**, **Razorpay split payments**, and a packaged **Android APK (Capacitor)**.
 
+## Live App & Android APK Download
+- **Web App (Vercel):** https://canara-flow.vercel.app/
+- **Backend API (Render):** https://canaraflow.onrender.com
+- **Android APK (`Canara Flow`):** [Download CanaraFlow.apk](https://github.com/SudeepNaik17/canaraFlow/raw/main/CanaraFlow.apk) (`11.4 MB`)
+
 ---
 
 ## Key Features
@@ -46,7 +51,7 @@ Coordinated by **LangGraph (`StateGraph`)**:
 
 ### 5. Dual-Surface UI & Android APK
 - **Web App:** Cinematic dark homepage (`#0A0A0A`) with animated hero & placement bento highlights, transitioning to a warm taupe-to-ivory frosted-cream authenticated workspace with a collapsible floating sidebar.
-- **Android APK (Capacitor):** Packaged in `frontend/android/` (`com.campusflow.portal`, app name `CampusFlow`) with Camera, Mic, Storage, and Network permissions, configured via `frontend/.env.android` to connect directly to `https://canaraflow.onrender.com` from any network.
+- **Android APK (Capacitor):** Packaged in `frontend/android/` (`com.campusflow.portal`, app name `Canara Flow`, Canara Engineering College launcher icon) loading the live Vercel frontend (`https://canara-flow.vercel.app`) directly so animations and updates stay 100% in sync with the web app. Downloadable at the repo root as [`CanaraFlow.apk`](https://github.com/SudeepNaik17/canaraFlow/raw/main/CanaraFlow.apk).
 
 ---
 
