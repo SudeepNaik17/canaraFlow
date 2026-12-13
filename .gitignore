@@ -5,6 +5,7 @@
 *.env
 !.env.example
 !.env.android
+!.env.production
 
 # Dependencies
 node_modules/
