@@ -38,6 +38,20 @@ class VerifyPaymentRequest(BaseModel):
     paid_amount_inr: Optional[float] = None
 
 
+class AdminSetFeeRequest(BaseModel):
+    student_user_id: int
+    fee_type: str  # 'college_fee' | 'hostel_fee'
+    amount_inr: float
+    fee_title: Optional[str] = None
+    academic_year: Optional[str] = None
+
+
+class AdminUpdateFeeRequest(BaseModel):
+    amount_inr: float
+    fee_title: Optional[str] = None
+    academic_year: Optional[str] = None
+
+
 def _remaining_amount(fee: StudentFeePayment) -> float:
     paid = float(fee.paid_amount_inr or 0.0)
     return max(0.0, round(float(fee.amount_inr) - paid, 2))
@@ -533,3 +547,185 @@ def get_admin_all_payments(
     db: Session = Depends(get_db),
 ):
     return _query_staff_payments(db, department_code=department_code, status_filter=status_filter)
+
+
+@router.get("/admin/students")
+def list_students_for_fee_setup(
+    department_code: Optional[str] = Query(default=None),
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    query = db.query(User).filter(User.role == "student", User.is_active.is_(True))
+    if department_code:
+        query = query.filter(User.department_code == department_code.upper())
+    students = query.order_by(User.department_code.asc(), User.usn.asc(), User.full_name.asc()).all()
+    return [
+        {
+            "id": s.id,
+            "full_name": s.full_name,
+            "usn": s.usn or s.username,
+            "department_code": s.department_code,
+            "semester": s.semester,
+        }
+        for s in students
+    ]
+
+
+@router.post("/admin/set-fee")
+def admin_set_student_fee(
+    payload: AdminSetFeeRequest,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    if payload.fee_type not in ("college_fee", "hostel_fee"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="fee_type must be 'college_fee' or 'hostel_fee'.",
+        )
+    amount = round(float(payload.amount_inr), 2)
+    if amount <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Fee amount must be greater than 0.",
+        )
+
+    student = (
+        db.query(User)
+        .filter(User.id == payload.student_user_id, User.role == "student", User.is_active.is_(True))
+        .first()
+    )
+    if not student:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
+
+    default_title = "Hostel & Mess Fee" if payload.fee_type == "hostel_fee" else "College Tuition Fee"
+    academic_year = (payload.academic_year or "2026-27").strip() or "2026-27"
+    fee_title = (payload.fee_title or default_title).strip() or default_title
+
+    fee = (
+        db.query(StudentFeePayment)
+        .filter(
+            StudentFeePayment.student_user_id == student.id,
+            StudentFeePayment.fee_type == payload.fee_type,
+        )
+        .order_by(StudentFeePayment.id.desc())
+        .first()
+    )
+
+    action_label = "fee_updated"
+    if fee:
+        old_amount = float(fee.amount_inr)
+        fee.amount_inr = amount
+        if payload.fee_title and payload.fee_title.strip():
+            fee.fee_title = fee_title
+        if payload.academic_year and payload.academic_year.strip():
+            fee.academic_year = academic_year
+        paid_amt = float(fee.paid_amount_inr or 0.0)
+        fee.status = "Paid" if paid_amt >= amount else "Pending"
+        if fee.status == "Pending":
+            fee.paid_at = None
+        summary = f"Updated {fee.fee_title} for {student.full_name} ({student.usn or student.username}) from INR {old_amount:,.2f} to INR {amount:,.2f}."
+    else:
+        action_label = "fee_created"
+        fee = StudentFeePayment(
+            student_user_id=student.id,
+            fee_type=payload.fee_type,
+            fee_title=fee_title,
+            academic_year=academic_year,
+            amount_inr=amount,
+            paid_amount_inr=0.0,
+            status="Pending",
+        )
+        db.add(fee)
+        db.flush()
+        summary = f"Set {fee.fee_title} for {student.full_name} ({student.usn or student.username}) to INR {amount:,.2f}."
+
+    create_notification(
+        db,
+        user_id=student.id,
+        title="Fee Amount Updated" if action_label == "fee_updated" else "New Fee Assigned",
+        message=f"Administration set your {fee.fee_title} ({fee.academic_year}) to INR {amount:,.2f}.",
+        notification_type="fee_update",
+    )
+    record_audit_event(
+        db,
+        actor_user_id=current_user.id,
+        actor_role=current_user.role,
+        action=action_label,
+        entity_type="student_fee_payment",
+        entity_id=str(fee.id),
+        details={"summary": summary, "student_id": student.id, "fee_type": fee.fee_type, "amount_inr": amount},
+    )
+    db.commit()
+    db.refresh(fee)
+
+    mentor_name = None
+    if student.mentor_id:
+        mentor = db.query(User).filter(User.id == student.mentor_id).first()
+        mentor_name = mentor.full_name if mentor else None
+    return _serialize_fee(fee, student, mentor_name)
+
+
+@router.patch("/admin/{fee_id}")
+def admin_update_student_fee(
+    fee_id: int,
+    payload: AdminUpdateFeeRequest,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    amount = round(float(payload.amount_inr), 2)
+    if amount <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Fee amount must be greater than 0.",
+        )
+
+    fee = db.query(StudentFeePayment).filter(StudentFeePayment.id == fee_id).first()
+    if not fee:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fee record not found.")
+
+    student = db.query(User).filter(User.id == fee.student_user_id).first()
+    if not student:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
+
+    old_amount = float(fee.amount_inr)
+    fee.amount_inr = amount
+    if payload.fee_title and payload.fee_title.strip():
+        fee.fee_title = payload.fee_title.strip()
+    if payload.academic_year and payload.academic_year.strip():
+        fee.academic_year = payload.academic_year.strip()
+
+    paid_amt = float(fee.paid_amount_inr or 0.0)
+    fee.status = "Paid" if paid_amt >= amount else "Pending"
+    if fee.status == "Pending":
+        fee.paid_at = None
+
+    create_notification(
+        db,
+        user_id=student.id,
+        title="Fee Amount Updated",
+        message=f"Administration updated your {fee.fee_title} ({fee.academic_year}) to INR {amount:,.2f}.",
+        notification_type="fee_update",
+    )
+    record_audit_event(
+        db,
+        actor_user_id=current_user.id,
+        actor_role=current_user.role,
+        action="fee_updated",
+        entity_type="student_fee_payment",
+        entity_id=str(fee.id),
+        details={
+            "summary": f"Updated {fee.fee_title} for {student.full_name} ({student.usn or student.username}) from INR {old_amount:,.2f} to INR {amount:,.2f}.",
+            "student_id": student.id,
+            "fee_type": fee.fee_type,
+            "old_amount_inr": old_amount,
+            "new_amount_inr": amount,
+        },
+    )
+    db.commit()
+    db.refresh(fee)
+
+    mentor_name = None
+    if student.mentor_id:
+        mentor = db.query(User).filter(User.id == student.mentor_id).first()
+        mentor_name = mentor.full_name if mentor else None
+    return _serialize_fee(fee, student, mentor_name)

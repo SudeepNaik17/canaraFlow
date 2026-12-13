@@ -393,6 +393,20 @@ class ExtracurricularActivity(Base):
     )
 
 
+class MentoringSessionRemark(Base):
+    __tablename__ = "mentoring_session_remarks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    mentor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    session_date = Column(Date, nullable=False, index=True)
+    topic = Column(String(255), nullable=True)
+    remarks = Column(Text, nullable=False)
+    action_items = Column(Text, nullable=True)
+    follow_up_date = Column(Date, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class StudentFeePayment(Base):
     __tablename__ = "student_fee_payments"
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, ArrowLeft, Award, CalendarCheck, Plus, Search, Trophy, Users } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Award, CalendarCheck, MessageSquareText, Plus, Search, Trash2, Trophy, Users } from 'lucide-react'
 import { apiRequest } from '../services/api'
 
 interface MenteeSummaryRow {
@@ -60,6 +60,16 @@ interface MenteeDetailedReport {
     event_date: string | null
     remarks: string | null
   }[]
+  mentoring_remarks?: {
+    id: number
+    session_date: string
+    topic: string | null
+    remarks: string
+    action_items: string | null
+    follow_up_date: string | null
+    mentor_name: string | null
+    created_at: string | null
+  }[]
 }
 
 export function FacultyMyMenteesPanel() {
@@ -74,6 +84,15 @@ export function FacultyMyMenteesPanel() {
   const [actRole, setActRole] = useState('')
   const [actDate, setActDate] = useState('')
   const [actMsg, setActMsg] = useState('')
+
+  // Mentoring session remarks state
+  const [remarkDate, setRemarkDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [remarkTopic, setRemarkTopic] = useState('')
+  const [remarkText, setRemarkText] = useState('')
+  const [remarkActions, setRemarkActions] = useState('')
+  const [remarkFollowUp, setRemarkFollowUp] = useState('')
+  const [remarkSaving, setRemarkSaving] = useState(false)
+  const [remarkMsg, setRemarkMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const loadMentees = useCallback(async () => {
     setLoading(true)
@@ -91,8 +110,56 @@ export function FacultyMyMenteesPanel() {
 
   const openStudentReport = async (studentId: number) => {
     setActMsg('')
+    setRemarkMsg(null)
     const report = await apiRequest<MenteeDetailedReport>(`/api/faculty/my-mentees/${studentId}`)
     setSelectedReport(report)
+  }
+
+  const handleAddRemark = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedReport) return
+    if (!remarkText.trim()) {
+      setRemarkMsg({ type: 'err', text: 'Please enter session remarks.' })
+      return
+    }
+    setRemarkSaving(true)
+    setRemarkMsg(null)
+    try {
+      await apiRequest(`/api/faculty/my-mentees/${selectedReport.student.id}/remarks`, {
+        method: 'POST',
+        body: JSON.stringify({
+          session_date: remarkDate || undefined,
+          topic: remarkTopic.trim() || undefined,
+          remarks: remarkText.trim(),
+          action_items: remarkActions.trim() || undefined,
+          follow_up_date: remarkFollowUp || undefined,
+        }),
+      })
+      setRemarkTopic('')
+      setRemarkText('')
+      setRemarkActions('')
+      setRemarkFollowUp('')
+      setRemarkMsg({ type: 'ok', text: 'Mentoring session remark saved and student notified.' })
+      await openStudentReport(selectedReport.student.id)
+    } catch (err) {
+      setRemarkMsg({ type: 'err', text: err instanceof Error ? err.message : 'Failed to save remark.' })
+    } finally {
+      setRemarkSaving(false)
+    }
+  }
+
+  const handleDeleteRemark = async (remarkId: number) => {
+    if (!selectedReport) return
+    setRemarkMsg(null)
+    try {
+      await apiRequest(`/api/faculty/my-mentees/${selectedReport.student.id}/remarks/${remarkId}`, {
+        method: 'DELETE',
+      })
+      setRemarkMsg({ type: 'ok', text: 'Mentoring session remark removed.' })
+      await openStudentReport(selectedReport.student.id)
+    } catch (err) {
+      setRemarkMsg({ type: 'err', text: err instanceof Error ? err.message : 'Failed to delete remark.' })
+    }
   }
 
   const handleAddActivity = async (e: React.FormEvent) => {
@@ -287,6 +354,136 @@ export function FacultyMyMenteesPanel() {
               </tbody>
             </table>
           </div>
+        </div>
+
+        {/* Mentoring Session Remarks */}
+        <div className="bg-white border border-slate-200 rounded-md p-5 shadow-sm space-y-4">
+          <div className="flex items-center gap-2">
+            <MessageSquareText className="w-4 h-4 text-blue-900" />
+            <h3 className="text-sm font-semibold text-slate-900">Mentoring Session Remarks</h3>
+          </div>
+
+          <form onSubmit={handleAddRemark} className="space-y-3 bg-slate-50/70 border border-slate-200 rounded-md p-3.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Session Date</label>
+                <input
+                  type="date"
+                  required
+                  value={remarkDate}
+                  onChange={(e) => setRemarkDate(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md bg-white"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] text-slate-600 mb-1">Session Topic (optional)</label>
+                <input
+                  type="text"
+                  value={remarkTopic}
+                  onChange={(e) => setRemarkTopic(e.target.value)}
+                  placeholder="e.g., Attendance Review, IA-1 Performance, Career Guidance"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md bg-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-600 mb-1">Mentor Remarks</label>
+              <textarea
+                required
+                rows={3}
+                value={remarkText}
+                onChange={(e) => setRemarkText(e.target.value)}
+                placeholder="Write key observations, feedback, and discussion summary from this mentoring session..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-md bg-white resize-y"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] text-slate-600 mb-1">Action Items (optional)</label>
+                <input
+                  type="text"
+                  value={remarkActions}
+                  onChange={(e) => setRemarkActions(e.target.value)}
+                  placeholder="e.g., Attend extra DBMS lab, submit lab record by Friday"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Next Follow-Up (optional)</label>
+                <input
+                  type="date"
+                  value={remarkFollowUp}
+                  onChange={(e) => setRemarkFollowUp(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {remarkMsg ? (
+                <span className={`text-xs font-medium ${remarkMsg.type === 'ok' ? 'text-emerald-800' : 'text-rose-700'}`}>
+                  {remarkMsg.text}
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-500">Student will be notified when a remark is saved.</span>
+              )}
+              <button
+                type="submit"
+                disabled={remarkSaving}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md font-medium disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{remarkSaving ? 'Saving...' : 'Save Session Remark'}</span>
+              </button>
+            </div>
+          </form>
+
+          {(!selectedReport.mentoring_remarks || selectedReport.mentoring_remarks.length === 0) ? (
+            <div className="text-xs text-slate-500">No mentoring session remarks recorded yet.</div>
+          ) : (
+            <div className="divide-y divide-slate-200 border border-slate-200 rounded-md">
+              {selectedReport.mentoring_remarks.map((r) => (
+                <div key={r.id} className="p-3.5 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                        {r.session_date}
+                      </span>
+                      {r.topic && <span className="font-semibold text-slate-900">{r.topic}</span>}
+                      {r.mentor_name && <span className="text-[11px] text-slate-500">by {r.mentor_name}</span>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteRemark(r.id)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
+                      title="Delete remark"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                  <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">{r.remarks}</p>
+                  {(r.action_items || r.follow_up_date) && (
+                    <div className="flex flex-wrap gap-3 pt-1 text-[11px] text-slate-600">
+                      {r.action_items && (
+                        <span>
+                          <strong className="text-slate-700">Action Items:</strong> {r.action_items}
+                        </span>
+                      )}
+                      {r.follow_up_date && (
+                        <span>
+                          <strong className="text-slate-700">Follow-up:</strong>{' '}
+                          <span className="font-mono">{r.follow_up_date}</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* c) Extracurricular Activities */}

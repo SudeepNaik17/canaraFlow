@@ -11,6 +11,7 @@ from app.models.models import (
     AttendanceLog,
     Course,
     ExtracurricularActivity,
+    MentoringSessionRemark,
     StudentCourseEnrollment,
     StudentMark,
     User,
@@ -32,6 +33,14 @@ class ExtracurricularCreateRequest(BaseModel):
     role_or_achievement: str = Field(min_length=2, max_length=255)
     event_date: Optional[date] = None
     remarks: Optional[str] = Field(default=None, max_length=500)
+
+
+class MentoringRemarkCreateRequest(BaseModel):
+    session_date: Optional[date] = None
+    topic: Optional[str] = Field(default=None, max_length=255)
+    remarks: str = Field(min_length=2, max_length=2000)
+    action_items: Optional[str] = Field(default=None, max_length=1000)
+    follow_up_date: Optional[date] = None
 
 
 def _grade_for_pct(pct: float) -> str:
@@ -351,6 +360,19 @@ def get_mentee_detailed_report(
         .all()
     )
 
+    session_remarks = (
+        db.query(MentoringSessionRemark)
+        .filter(MentoringSessionRemark.student_user_id == student.id)
+        .order_by(MentoringSessionRemark.session_date.desc(), MentoringSessionRemark.created_at.desc())
+        .all()
+    )
+    mentor_ids = {r.mentor_user_id for r in session_remarks if r.mentor_user_id}
+    mentor_name_map = (
+        {m.id: m.full_name for m in db.query(User).filter(User.id.in_(mentor_ids)).all()}
+        if mentor_ids
+        else {}
+    )
+
     alerts: list[str] = []
     if overall_att_pct is not None and overall_att_pct < 75.0:
         alerts.append(f"Low overall attendance warning ({overall_att_pct}% < 75% benchmark).")
@@ -388,6 +410,19 @@ def get_mentee_detailed_report(
                 "remarks": a.remarks,
             }
             for a in activities
+        ],
+        "mentoring_remarks": [
+            {
+                "id": r.id,
+                "session_date": r.session_date.isoformat(),
+                "topic": r.topic,
+                "remarks": r.remarks,
+                "action_items": r.action_items,
+                "follow_up_date": r.follow_up_date.isoformat() if r.follow_up_date else None,
+                "mentor_name": mentor_name_map.get(r.mentor_user_id, current_user.full_name),
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in session_remarks
         ],
     }
 
@@ -428,3 +463,90 @@ def add_mentee_extracurricular(
         "event_date": act.event_date.isoformat() if act.event_date else None,
         "remarks": act.remarks,
     }
+
+
+@router.post("/faculty/my-mentees/{student_id}/remarks", status_code=status.HTTP_201_CREATED)
+def add_mentee_session_remark(
+    student_id: int,
+    payload: MentoringRemarkCreateRequest,
+    current_user: User = Depends(require_roles(["faculty"])),
+    db: Session = Depends(get_db),
+):
+    student = _assert_assigned_mentor(db, current_user, student_id)
+    remark = MentoringSessionRemark(
+        student_user_id=student.id,
+        mentor_user_id=current_user.id,
+        session_date=payload.session_date or date.today(),
+        topic=payload.topic.strip() if payload.topic and payload.topic.strip() else None,
+        remarks=payload.remarks.strip(),
+        action_items=payload.action_items.strip() if payload.action_items and payload.action_items.strip() else None,
+        follow_up_date=payload.follow_up_date,
+    )
+    db.add(remark)
+    db.flush()
+
+    create_notification(
+        db,
+        user_id=student.id,
+        title="New Mentoring Session Remark",
+        message=f"{current_user.full_name} added remarks from your mentoring session on {remark.session_date.isoformat()}.",
+        notification_type="mentoring_remark",
+    )
+    record_audit_event(
+        db,
+        actor_user_id=current_user.id,
+        actor_role=current_user.role,
+        action="mentoring_remark_added",
+        entity_type="mentoring_session_remark",
+        entity_id=str(remark.id),
+        details={
+            "student_id": student.id,
+            "student_usn": student.usn or student.username,
+            "session_date": remark.session_date.isoformat(),
+            "topic": remark.topic,
+        },
+    )
+    db.commit()
+    db.refresh(remark)
+    return {
+        "id": remark.id,
+        "session_date": remark.session_date.isoformat(),
+        "topic": remark.topic,
+        "remarks": remark.remarks,
+        "action_items": remark.action_items,
+        "follow_up_date": remark.follow_up_date.isoformat() if remark.follow_up_date else None,
+        "mentor_name": current_user.full_name,
+        "created_at": remark.created_at.isoformat() if remark.created_at else None,
+    }
+
+
+@router.delete("/faculty/my-mentees/{student_id}/remarks/{remark_id}", status_code=status.HTTP_200_OK)
+def delete_mentee_session_remark(
+    student_id: int,
+    remark_id: int,
+    current_user: User = Depends(require_roles(["faculty"])),
+    db: Session = Depends(get_db),
+):
+    student = _assert_assigned_mentor(db, current_user, student_id)
+    remark = (
+        db.query(MentoringSessionRemark)
+        .filter(
+            MentoringSessionRemark.id == remark_id,
+            MentoringSessionRemark.student_user_id == student.id,
+        )
+        .first()
+    )
+    if not remark:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mentoring remark not found.")
+    db.delete(remark)
+    record_audit_event(
+        db,
+        actor_user_id=current_user.id,
+        actor_role=current_user.role,
+        action="mentoring_remark_deleted",
+        entity_type="mentoring_session_remark",
+        entity_id=str(remark_id),
+        details={"student_id": student.id, "student_usn": student.usn or student.username},
+    )
+    db.commit()
+    return {"deleted": True, "id": remark_id}
