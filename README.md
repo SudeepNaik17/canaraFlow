@@ -1,49 +1,151 @@
-# CampusFlow AI
+# canaraFlow (CampusFlow AI)
 
-**Multi-Agent AI System for Autonomous Institutional Workflow Management**
+**AI-Powered Multi-Agent Institutional Workflow, Payments, Mentoring & Internship Assessment Platform**
 
-CampusFlow AI connects students, faculty, and administrators through a centralized institutional workflow platform coordinated by six specialized AI agents and a LangGraph orchestrator.
+**canaraFlow (CampusFlow)** unifies students, faculty mentors, Heads of Department (HODs), and administrators into a single role-scoped platform powered by a **LangGraph multi-agent system**, **Groq AI (`openai/gpt-oss-20b` + `whisper-large-v3-turbo`)**, **Supabase PostgreSQL**, **Razorpay split payments**, and a packaged **Android APK (Capacitor)**.
 
 ---
 
-## Architecture Overview
+## Key Features
 
-- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Lucide React
-- **Backend:** FastAPI, SQLAlchemy ORM, Pydantic v2, PyJWT + bcrypt, SlowAPI, ReportLab (PDF issuance)
-- **Database:** SQLite for local development (`campusflow.db`), PostgreSQL / Supabase compatible via `DATABASE_URL`
-- **Multi-Agent System (`backend/app/agents/`):**
-  1. **Request Understanding Agent (`request_agent.py`)** — Classifies intents (`leave_application`, `complaint_registration`, `certificate_request`, `attendance_inquiry`, `fee_inquiry`, `knowledge_query`), extracts structured JSON, and asks follow-up questions when required fields are missing.
-  2. **Verification Agent (`verification_agent.py`)** — Deterministically verifies authenticated student identity, field validity, attendance compliance (`75%` rule), duplicate leave overlaps, and certificate clearance rules.
-  3. **Workflow Orchestration Agent (`workflow_agent.py`)** — Routes validated tasks to Faculty Advisors or departmental Administrators, enforces explicit states (`Submitted`, `Under Verification`, `Pending Approval`, `Approved`, `Rejected`, `Completed`), and gates PDF certificate generation behind authorized human approval.
-  4. **Knowledge Retrieval Agent (`knowledge_agent.py`)** — Indexes `.pdf` (PyMuPDF), `.md`, and `.txt` policy documents, performs vector similarity retrieval (Gemini embeddings or TF-IDF cosine fallback), and answers strictly from retrieved excerpts with citations.
-  5. **Notification Agent (`notification_agent.py`)** — Creates persistent in-app notifications (with optional SMTP email delivery when configured).
-  6. **Audit Agent (`audit_agent.py`)** — Records agent execution traces (`agent_logs`) and immutable institutional actions (`audit_logs`).
-  7. **Central Orchestrator (`orchestrator.py`)** — LangGraph `StateGraph` coordinating the end-to-end multi-agent pipeline.
+### 1. Four Role-Based Portals (Strict RBAC & Department Isolation)
+- **Student Portal:** Academics & attendance, fee & hostel payments (full or partial/split via Razorpay), multi-page PDF receipt downloads, AI assistant, grievance/document requests, and AI-proctored internship assessments.
+- **Faculty (Mentor) Portal:** My Assigned Mentees dashboard, academic/attendance alerts, **Mentoring Session Remarks** (with action items, follow-up dates & student notifications), extracurricular tracking, mentee payment monitoring, course marks/attendance management, and AI assistant.
+- **HOD Portal:** Department overview & analytics, student/faculty request approvals, **Course Allocation** (assign faculty to courses), **Mentor Allocation**, bulk marks CSV validation with downloadable error reports, department fee monitoring, and AI assistant.
+- **Administrator Portal:** Cross-department request queue, **Student Fee Management** (set/edit College & Hostel fees with searchable student picker & inline edit), user & bulk student creation, placement scorecard review, and audit logs.
+
+### 2. Multi-Agent Architecture (`backend/app/agents/`)
+Coordinated by **LangGraph (`StateGraph`)**:
+
+| Agent | File | Role |
+| :--- | :--- | :--- |
+| **Portal Orchestrator** | `portal_orchestrator.py` / `orchestrator.py` | Routes plain-language intents (`leave_permission`, `fee_issue`, `document_request`, `salary_issue`, `data_query`, `knowledge_query`) and manages follow-ups. |
+| **Request Understanding** | `request_agent.py` | Extracts structured fields from natural language and flags missing details. |
+| **Verification Agent** | `verification_agent.py` | Validates role eligibility, policy constraints, and required fields before submission. |
+| **Institutional Data Agent** | `data_agent.py` | Queries live **Supabase PostgreSQL** with RBAC/department scoping and formats structured Markdown tables. |
+| **Knowledge RAG Agent** | `knowledge_agent.py` | Retrieves policy excerpts from `knowledge_base/` and answers strictly on institutional topics via **Groq (`openai/gpt-oss-20b`)**. |
+| **Workflow & Routing Agent** | `workflow_agent.py` | Auto-routes requests (Leave → HOD; Fees/Documents/Salary → Admin) and generates `REQ-YYYY-XXXX` codes. |
+| **Notification Agent** | `notification_agent.py` | Sends real-time in-app alerts to the right stakeholders. |
+| **Audit Agent** | `audit_agent.py` | Logs agent executions and immutable institutional audit events. |
+| **Academic Agents** | `academic_agents.py` | Validates bulk CSV uploads (students/marks/attendance) and generates downloadable error reports. |
+| **Receipt Generation Agent** | `api/payments.py` | Auto-triggers after verified Razorpay payments to generate **multi-page ReportLab PDF receipts** (1 page per installment, including UTR). |
+
+### 3. Razorpay Fee Payments & Multi-Page PDF Receipts
+- Students pay **College** and **Hostel** fees in full or in custom **partial/split installments** via Razorpay.
+- HMAC-SHA256 signature verification + real UTR capture.
+- Consolidated **multi-page PDF receipt** (1 page per installment) auto-generated by the Receipt Generation Agent.
+- Live payment status synced across **Student, Mentor, HOD, and Admin**.
+- Admin can **set, add, or edit** any student's College or Hostel fee with a **searchable student picker** and inline editing.
+
+### 4. End-to-End AI Internship Qualification Portal
+- **Resume Parsing:** PDF/DOCX extraction via PyMuPDF to detect skills & projects.
+- **Mandatory Proctoring:** Screen sharing (`getDisplayMedia`), webcam/mic preview, fullscreen checks, tab-switch tracking, and copy-paste guards.
+- **Hands-Free Voice AI Interview:** Resume-tailored questions spoken via TTS, `MediaRecorder` + **2.5s auto-silence detection**, and **Groq Whisper (`whisper-large-v3-turbo`)** transcription.
+- **Split-Pane Coding Workspace:** Multi-language DSA/role-specific problems with custom input, run/submit, and hidden test cases.
+- **Automated Scorecard:** Weighted verdict (`40% Interview / 40% Coding / 20% Integrity`).
+
+### 5. Dual-Surface UI & Android APK
+- **Web App:** Cinematic dark homepage (`#0A0A0A`) with animated hero & placement bento highlights, transitioning to a warm taupe-to-ivory frosted-cream authenticated workspace with a collapsible floating sidebar.
+- **Android APK (Capacitor):** Packaged in `frontend/android/` (`com.campusflow.portal`, app name `CampusFlow`) with Camera, Mic, Storage, and Network permissions, configured via `frontend/.env.android` to connect directly to `https://canaraflow.onrender.com` from any network.
+
+---
+
+## Architecture Diagram
+
+```mermaid
+flowchart TD
+    subgraph Clients["Clients & Roles"]
+        U["Student · Faculty · HOD · Admin"]
+        WEB["React + TypeScript Web App"]
+        APK["Android APK (Capacitor)"]
+    end
+
+    U --> WEB & APK
+    WEB & APK --> API["FastAPI Gateway + JWT RBAC"]
+
+    subgraph Agents["LangGraph Multi-Agent Orchestrator"]
+        ORCH["Portal Orchestrator"]
+        REQ["Request Understanding"]
+        VER["Verification"]
+        DATA["Institutional Data"]
+        RAG["Knowledge RAG"]
+        ROUTE["Workflow & Routing"]
+        NOTIF["Notifications"]
+        AUDIT["Audit Log"]
+    end
+
+    API --> ORCH
+    ORCH --> REQ & DATA & RAG
+    REQ --> VER --> ROUTE --> NOTIF & AUDIT
+    DATA & RAG --> AUDIT
+
+    subgraph Infra["Cloud Data & AI Services"]
+        DB[("Supabase PostgreSQL")]
+        GROQ["Groq API (openai/gpt-oss-20b + Whisper)"]
+        RZP["Razorpay Gateway"]
+        KB["Policy Knowledge Base"]
+    end
+
+    API --> DB & RZP
+    DATA & ROUTE & AUDIT --> DB
+    REQ & RAG --> GROQ
+    RAG --> KB
+```
+
+---
+
+## Tech Stack
+
+- **Frontend:** React 18, TypeScript, Vite 6, Tailwind CSS, Lucide React, React Router DOM
+- **Mobile:** Capacitor (`@capacitor/core`, `@capacitor/android`, `@capacitor/cli`)
+- **Backend:** FastAPI, SQLAlchemy ORM, Pydantic v2, PyJWT, bcrypt, SlowAPI, ReportLab, PyMuPDF, httpx
+- **AI / Orchestration:** LangGraph, Groq API (`openai/gpt-oss-20b`, `whisper-large-v3-turbo`), optional Gemini SDK (`google-genai`)
+- **Database:** Supabase PostgreSQL (`psycopg2-binary`) — SQLite fallback supported via `DATABASE_URL`
+- **Payments:** Razorpay Checkout + HMAC-SHA256 verification
 
 ---
 
 ## Running Locally
 
 ### 1. Environment Variables
-Copy `.env.example` to `.env` in the repository root and configure as needed.
-- `DATABASE_URL` (defaults to SQLite `backend/campusflow.db`; set to PostgreSQL/Supabase URL for production)
-- `SECRET_KEY` (set a strong random key in production)
-- `GEMINI_API_KEY` (optional; deterministic policy/NLP fallback runs automatically when omitted)
+Copy `.env.example` to `.env` in the repository root and configure:
+- `DATABASE_URL` — Supabase PostgreSQL connection string (or leave unset for local SQLite)
+- `SECRET_KEY` — Strong random JWT secret key
+- `GROQ_API_KEY` — Required for Groq LLM & Whisper voice transcription
+- `GROQ_MODEL` — Defaults to `openai/gpt-oss-20b`
+- `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` — Required for fee payments
+- `GEMINI_API_KEY` — Optional secondary provider
 
-### 2. Backend
+### 2. Backend (FastAPI)
 ```powershell
 cd backend
-.\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
+.\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8001
 ```
+Health check: `http://localhost:8001/api/health`
 
-### 3. Frontend
+### 3. Frontend (Vite)
 ```powershell
 cd frontend
 npm run dev
 ```
-Open `http://localhost:5173`.
+Open `http://localhost:5173`. (Vite proxies `/api` to `http://127.0.0.1:8001`.)
 
-### 4. Backend Tests
+### 4. Build Android APK (Capacitor)
+```powershell
+cd frontend
+.\node_modules\.bin\vite.cmd build --mode android
+npx cap sync android
+cd android
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
+$env:JAVA_TOOL_OPTIONS = "-Djava.net.preferIPv4Stack=true"
+.\gradlew.bat assembleDebug --no-daemon
+```
+Output APK: `frontend/android/app/build/outputs/apk/debug/app-debug.apk`
+
+> The Android build reads `VITE_API_BASE_URL` from `frontend/.env.android` (currently `https://canaraflow.onrender.com`).
+
+### 5. Backend Tests
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v tests\test_campusflow.py
@@ -51,15 +153,20 @@ cd backend
 
 ---
 
-## Seeded Local Development Accounts
+## Seeded Development Accounts
 
-| Role | Email | Password |
-| :--- | :--- | :--- |
-| Student (CSE, Fee Clear) | `aarav.sharma@campusflow.edu` | `Student@123` |
-| Student (ECE, Fee Clear) | `priya.menon@campusflow.edu` | `Student@123` |
-| Student (CSE, Fee Pending) | `rohan.verma@campusflow.edu` | `Student@123` |
-| Faculty (CSE Advisor) | `faculty.cse@campusflow.edu` | `Faculty@123` |
-| Faculty (ECE Advisor) | `faculty.ece@campusflow.edu` | `Faculty@123` |
-| Administrator | `admin@campusflow.edu` | `Admin@123` |
+| Role | Email | Username / ID | Password |
+| :--- | :--- | :--- | :--- |
+| **Administrator** | `admin@college.edu` | `admin_office` | `Admin@123` |
+| **HOD (CSE)** | `hod.cse@college.edu` | `hod_cse` | `Hod@123` |
+| **HOD (AIML)** | `hod.aiml@college.edu` | `hod_aiml` | `Hod@123` |
+| **HOD (IS)** | `hod.is@college.edu` | `hod_is` | `Hod@123` |
+| **HOD (EC)** | `hod.ec@college.edu` | `hod_ec` | `Hod@123` |
+| **Faculty (CSE)** | `faculty.cse@college.edu` | — | `Faculty@123` |
+| **Student (CSE)** | `student.cse@college.edu` | `1MS22CS045` | `Student@123` |
+| **Student (AIML)** | `student.aiml@college.edu` | `1MS22AI018` | `Student@123` |
 
-# canaraFlow
+---
+
+## License
+Built for institutional workflow automation and hackathon demonstration.
